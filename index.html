@@ -68,7 +68,7 @@ else navigator.geolocation.watchPosition(p => {
   me.setLatLng([fix.lat, fix.lon]).addTo(map);
   if (!centered) { map.setView([fix.lat, fix.lon], 17); centered = true; }
   const last = pts[pts.length - 1];
-  if (tracking && fix.acc <= 25 && (!last || map.distance(last, [fix.lat, fix.lon]) >= 10)) addFix();
+  if (tracking && fix.acc <= 25 && (!last || map.distance(last, [fix.lat, fix.lon]) >= 3)) addFix();
   draw();
 }, e => $('msg').textContent = 'GPS error: ' + e.message, { enableHighAccuracy: true, maximumAge: 0 });
 
