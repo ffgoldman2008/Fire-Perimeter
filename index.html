@@ -19,6 +19,7 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
 <body>
 <div id="map"></div>
 <div id="panel">
+  <p id="result" style="font-size:24px;font-weight:700" hidden></p>
   <p id="stats">Waiting for GPS…</p>
   <input id="name" placeholder="Fire name">
   <input id="incident" placeholder="Incident number">
@@ -36,7 +37,7 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { $('msg').textContent = 'Could not save on this phone.'; } };
-let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false;
+let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false, finished = load('finished', false);
 
 const map = L.map('map').setView([39, -112], 5);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -55,6 +56,8 @@ function acres() {
 }
 function draw() {
   shape.setLatLngs(pts);
+  $('result').hidden = !finished || tracking;
+  $('result').textContent = pts.length < 3 ? 'Not enough points for acreage' : `Finished: ${acres().toFixed(1)} acres`;
   $('stats').textContent = `${pts.length} points, ${acres().toFixed(1)} ac, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
 }
 function addFix() { pts.push([fix.lat, fix.lon]); store('pts', pts); }
@@ -79,13 +82,14 @@ $('start').onclick = () => {
   tracking = !tracking;
   $('start').textContent = tracking ? 'Stop' : 'Start walking';
   if (tracking) keepAwake(); else lock?.release();
+  finished = !tracking; store('finished', finished); draw();
 };
 $('add').onclick = () => {
   if (!fix || Date.now() - fix.t > 10000) return void ($('msg').textContent = 'No fresh GPS fix yet.');
   addFix(); draw();
 };
 $('undo').onclick = () => { pts.pop(); store('pts', pts); draw(); };
-$('clear').onclick = () => { if (confirm('Delete all points?')) { pts = []; store('pts', pts); draw(); } };
+$('clear').onclick = () => { if (confirm('Delete all points?')) { pts = []; store('pts', pts); finished = false; store('finished', false); draw(); } };
 for (const id of ['name', 'incident', 'email']) {
   $(id).value = load(id, '');
   $(id).oninput = () => store(id, $(id).value);
@@ -93,7 +97,7 @@ for (const id of ['name', 'incident', 'email']) {
 
 function info() {
   const name = $('name').value.trim() || 'Not entered', num = $('incident').value.trim() || 'Not entered';
-  return { subject: `Fire perimeter: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}` };
+  return { subject: `Fire perimeter: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\nApprox. acres: ${acres().toFixed(1)}` };
 }
 function kmlFile() {
   if (pts.length < 3) { $('msg').textContent = 'Collect at least 3 points first.'; return null; }
