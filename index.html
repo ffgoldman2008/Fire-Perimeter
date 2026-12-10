@@ -14,11 +14,15 @@ body{display:flex;flex-direction:column}
 #panel>p,input{grid-column:1/-1;margin:0}
 input,button{font:inherit;padding:12px;box-sizing:border-box}
 #start{font-weight:700}
+#handle{grid-column:1/-1;touch-action:none;padding:6px;border:0;background:none;color:inherit}
+#panel.min>:not(#handle,#result,#stats,#start,#edit,#msg){display:none}
+#panel.min>#edit{grid-column:auto!important}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="panel">
+  <button id="handle">▬ Hide panel ▼</button>
   <p id="result" style="font-size:24px;font-weight:700" hidden></p>
   <p id="stats">Waiting for GPS…</p>
   <input id="name" placeholder="Fire name">
@@ -136,6 +140,18 @@ $('edit').onclick = () => {
 map.on('moveend', showHandles);
 for (const id of ['add', 'undo', 'clear']) $(id).addEventListener('click', showHandles);
 $('start').addEventListener('click', () => setEditing(false));
+function setPanel(min) {
+  $('panel').classList.toggle('min', min);
+  $('handle').textContent = min ? '▬ Show panel ▲' : '▬ Hide panel ▼';
+  map.invalidateSize();
+}
+let startY = null;
+$('handle').onpointerdown = e => { startY = e.clientY; $('handle').setPointerCapture(e.pointerId); };
+$('handle').onclick = e => {
+  const dy = startY === null ? 0 : e.clientY - startY;
+  startY = null;
+  setPanel(Math.abs(dy) > 20 ? dy > 0 : !$('panel').classList.contains('min'));
+};
 function kmlFile() {
   if (pts.length < 3) { $('msg').textContent = 'Collect at least 3 points first.'; return null; }
   const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || 'Fire Perimeter';
