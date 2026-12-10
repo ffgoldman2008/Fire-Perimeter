@@ -41,9 +41,9 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { $('msg').textContent = 'Could not save on this phone.'; } };
 let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false, lastT = 0, finished = load('finished', false);
 
-const map = L.map('map').setView([39, -112], 5);
+const map = L.map('map', { maxZoom: 22 }).setView([39, -112], 5);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-  { maxZoom: 19, attribution: 'Imagery © Esri' }).addTo(map);
+  { maxZoom: 22, maxNativeZoom: 18, attribution: 'Imagery © Esri' }).addTo(map);
 const shape = L.polygon([], { color: 'red' }).addTo(map);
 const me = L.circleMarker([0, 0], { radius: 7 });
 
