@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Fire Perimeter</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+html,body{height:100%;margin:0;font:16px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+#map{flex:1;min-height:200px}
+#panel{padding:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#panel>p,input{grid-column:1/-1;margin:0}
+input,button{font:inherit;padding:12px;box-sizing:border-box}
+#start{font-weight:700}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <p id="stats">Waiting for GPS…</p>
+  <input id="name" placeholder="Fire name">
+  <input id="email" type="email" placeholder="Send to (email)">
+  <button id="start">Start walking</button>
+  <button id="add">Add point</button>
+  <button id="undo">Undo</button>
+  <button id="clear">Clear</button>
+  <button id="send">Send KML</button>
+  <button id="save">Save KML</button>
+  <p id="msg"></p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { $('msg').textContent = 'Could not save on this phone.'; } };
+let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false;
+
+const map = L.map('map').setView([39, -112], 5);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { maxZoom: 19, attribution: 'Imagery © Esri' }).addTo(map);
+const shape = L.polygon([], { color: 'red' }).addTo(map);
+const me = L.circleMarker([0, 0], { radius: 7 });
+
+function acres() {
+  if (pts.length < 3) return 0;
+  const [lat0, lon0] = pts[0], k = 111320, c = Math.cos(lat0 * Math.PI / 180);
+  const xy = pts.map(([a, o]) => [(o - lon0) * k * c, (a - lat0) * k]);
+  return Math.abs(xy.reduce((s, p, i) => {
+    const q = xy[(i + 1) % xy.length];
+    return s + p[0] * q[1] - q[0] * p[1];
+  }, 0)) / 2 / 4046.86;
+}
+function draw() {
+  shape.setLatLngs(pts);
+  $('stats').textContent = `${pts.length} points, ${acres().toFixed(1)} ac, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
+}
+function addFix() { pts.push([fix.lat, fix.lon]); store('pts', pts); }
+
+if (!navigator.geolocation) $('msg').textContent = 'This browser has no GPS access.';
+else navigator.geolocation.watchPosition(p => {
+  fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+  me.setLatLng([fix.lat, fix.lon]).addTo(map);
+  if (!centered) { map.setView([fix.lat, fix.lon], 17); centered = true; }
+  const last = pts[pts.length - 1];
+  if (tracking && fix.acc <= 25 && (!last || map.distance(last, [fix.lat, fix.lon]) >= 10)) addFix();
+  draw();
+}, e => $('msg').textContent = 'GPS error: ' + e.message, { enableHighAccuracy: true, maximumAge: 0 });
+
+async function keepAwake() {
+  try { lock = await navigator.wakeLock.request('screen'); }
+  catch { $('msg').textContent = 'Keep the screen on while walking.'; }
+}
+document.addEventListener('visibilitychange', () => { if (tracking && !document.hidden) keepAwake(); });
+
+$('start').onclick = () => {
+  tracking = !tracking;
+  $('start').textContent = tracking ? 'Stop' : 'Start walking';
+  if (tracking) keepAwake(); else lock?.release();
+};
+$('add').onclick = () => {
+  if (!fix || Date.now() - fix.t > 10000) return void ($('msg').textContent = 'No fresh GPS fix yet.');
+  addFix(); draw();
+};
+$('undo').onclick = () => { pts.pop(); store('pts', pts); draw(); };
+$('clear').onclick = () => { if (confirm('Delete all points?')) { pts = []; store('pts', pts); draw(); } };
+for (const id of ['name', 'email']) {
+  $(id).value = load(id, '');
+  $(id).oninput = () => store(id, $(id).value);
+}
+
+function kmlFile() {
+  if (pts.length < 3) { $('msg').textContent = 'Collect at least 3 points first.'; return null; }
+  const title = $('name').value || 'Fire Perimeter';
+  const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const ring = [...pts, pts[0]].map(([a, o]) => `${o},${a},0`).join(' ');
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
+<name>${safe}</name>
+<description>Exported ${new Date().toISOString()}, approx. ${acres().toFixed(1)} acres</description>
+<Style><LineStyle><color>ff0000ff</color><width>3</width></LineStyle><PolyStyle><color>330000ff</color></PolyStyle></Style>
+<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>
+</Placemark></Document></kml>`;
+  return new File([kml], title.replace(/[\\/:*?"<>|]/g, '-') + '.kml', { type: 'application/vnd.google-earth.kml+xml' });
+}
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+}
+function fallback(file) {
+  download(file);
+  const to = encodeURIComponent($('email').value).replace('%40', '@');
+  const subject = encodeURIComponent(file.name.replace('.kml', '') + ' perimeter');
+  $('msg').innerHTML = `KML saved to your downloads. <a href="mailto:${to}?subject=${subject}">Open email</a> and attach it.`;
+}
+$('save').onclick = () => { const f = kmlFile(); if (f) download(f); };
+$('send').onclick = async () => {
+  const f = kmlFile(); if (!f) return;
+  if (!navigator.canShare?.({ files: [f] })) return fallback(f);
+  try { await navigator.share({ files: [f], title: f.name }); }
+  catch (e) { if (e.name !== 'AbortError') fallback(f); }
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+draw();
+</script>
+</body>
+</html>
