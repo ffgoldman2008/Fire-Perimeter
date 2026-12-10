@@ -23,6 +23,7 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
   <p id="stats">Waiting for GPS…</p>
   <input id="name" placeholder="Fire name">
   <input id="incident" placeholder="Incident number">
+  <button id="reset" style="grid-column:1/-1">Reset name and number</button>
   <input id="email" type="email" placeholder="Send to (email)">
   <button id="start">Start walking</button>
   <button id="add">Add point</button>
@@ -95,6 +96,10 @@ for (const id of ['name', 'incident', 'email']) {
   $(id).oninput = () => store(id, $(id).value);
 }
 
+$('reset').onclick = () => {
+  if (!confirm('Reset fire name and incident number?')) return;
+  for (const id of ['name', 'incident']) { $(id).value = ''; store(id, ''); }
+};
 function info() {
   const name = $('name').value.trim() || 'Not entered', num = $('incident').value.trim() || 'Not entered';
   return { subject: `Fire perimeter: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\nApprox. acres: ${acres().toFixed(1)}` };
