@@ -180,10 +180,17 @@ function fallback(file) {
 }
 $('save').onclick = () => { const f = kmlFile(); if (f) download(f); };
 $('send').onclick = async () => {
-  const f = kmlFile(); if (!f) return;
-  if (!navigator.canShare?.({ files: [f] })) return fallback(f);
-  try { await navigator.share({ files: [f], title: info().subject, text: info().body }); }
-  catch (e) { if (e.name !== 'AbortError') fallback(f); }
+  let f = kmlFile(); if (!f) return;
+  const original = f;
+  let body = info().body;
+  // Android browsers will not share .kml files, so send it as text with .txt added
+  if (/Android/i.test(navigator.userAgent)) {
+    f = new File([original], original.name + '.txt', { type: 'text/plain' });
+    body += '\n\nTo open: save the attachment and remove .txt from the end of the file name.';
+  }
+  if (!navigator.canShare?.({ files: [f] })) return fallback(original);
+  try { await navigator.share({ files: [f], title: info().subject, text: body }); }
+  catch (e) { if (e.name !== 'AbortError') fallback(original); }
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 draw();
