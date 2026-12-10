@@ -37,7 +37,7 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { $('msg').textContent = 'Could not save on this phone.'; } };
-let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false, finished = load('finished', false);
+let pts = load('pts', []), tracking = false, fix = null, lock = null, centered = false, lastT = 0, finished = load('finished', false);
 
 const map = L.map('map').setView([39, -112], 5);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -60,7 +60,7 @@ function draw() {
   $('result').textContent = pts.length < 3 ? 'Not enough points for acreage' : `Finished: ${acres().toFixed(1)} acres`;
   $('stats').textContent = `${pts.length} points, ${acres().toFixed(1)} ac, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
 }
-function addFix() { pts.push([fix.lat, fix.lon]); store('pts', pts); }
+function addFix() { lastT = fix.t; pts.push([fix.lat, fix.lon]); store('pts', pts); }
 
 if (!navigator.geolocation) $('msg').textContent = 'This browser has no GPS access.';
 else navigator.geolocation.watchPosition(p => {
@@ -68,7 +68,7 @@ else navigator.geolocation.watchPosition(p => {
   me.setLatLng([fix.lat, fix.lon]).addTo(map);
   if (!centered) { map.setView([fix.lat, fix.lon], 17); centered = true; }
   const last = pts[pts.length - 1];
-  if (tracking && fix.acc <= 25 && (!last || map.distance(last, [fix.lat, fix.lon]) >= 3)) addFix();
+  if (tracking && fix.acc <= 32 && fix.t - lastT >= 2000 && (!last || map.distance(last, [fix.lat, fix.lon]) >= 2)) addFix();
   draw();
 }, e => $('msg').textContent = 'GPS error: ' + e.message, { enableHighAccuracy: true, maximumAge: 0 });
 
