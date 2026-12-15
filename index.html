@@ -34,6 +34,10 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
   <button id="undo">Undo</button>
   <button id="clear">Clear</button>
   <button id="edit" style="grid-column:1/-1">Edit shape</button>
+  <button id="pdfbtn" style="grid-column:1/-1">Import PDF map</button>
+  <input id="pdf" type="file" accept="application/pdf,.pdf" hidden>
+  <label id="pdfctl" hidden style="grid-column:1/-1">Map opacity <input id="op" type="range" min="0.1" max="1" step="0.05" value="0.7"></label>
+  <button id="pdfoff" style="grid-column:1/-1" hidden>Remove PDF map</button>
   <button id="send">Send KML</button>
   <button id="save">Save KML</button>
   <p id="msg"></p>
@@ -152,6 +156,124 @@ $('handle').onclick = e => {
   startY = null;
   setPanel(Math.abs(dy) > 20 ? dy > 0 : !$('panel').classList.contains('min'));
 };
+
+map.createPane('pdf').style.zIndex = 350;
+let pdfLayer = null;
+const latin1 = b => new TextDecoder('latin1').decode(b);
+async function inflate(bytes) {
+  const r = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')));
+  return latin1(await r.arrayBuffer());
+}
+async function pdfTexts(bytes) {
+  const raw = latin1(bytes), out = [raw], re = /stream\r?\n/g;
+  let m;
+  while ((m = re.exec(raw))) {
+    const end = raw.indexOf('endstream', re.lastIndex);
+    if (end < 0) break;
+    if (raw.slice(Math.max(0, m.index - 400), m.index).includes('/ObjStm')) {
+      let e = end;
+      while (raw[e - 1] === '\n' || raw[e - 1] === '\r') e--;
+      try { out.push(await inflate(bytes.subarray(re.lastIndex, e))); } catch {}
+    }
+    re.lastIndex = end + 9;
+  }
+  return out;
+}
+const nums = t => (t.match(/-?\d*\.?\d+(?:[eE]-?\d+)?/g) || []).map(Number);
+function findGeo(texts) {
+  let gpts, lpts, bbox;
+  for (const t of texts) {
+    const g = /\/GPTS\s*\[([^\]]*)\]/.exec(t), l = /\/LPTS\s*\[([^\]]*)\]/.exec(t);
+    if (g && l) { gpts = nums(g[1]); lpts = nums(l[1]); break; }
+  }
+  if (!gpts || gpts.length < 6 || gpts.length !== lpts.length) return null;
+  for (const t of texts) {
+    const i = t.indexOf('/Viewport');
+    if (i < 0) continue;
+    const b = /\/BBox\s*\[([^\]]*)\]/.exec(t.slice(Math.max(0, t.lastIndexOf('<<', i)), i + 300));
+    if (b) { bbox = nums(b[1]); break; }
+  }
+  return { gpts, lpts, bbox };
+}
+function solve3(M, b) {
+  const det = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const D = det(M);
+  return [0, 1, 2].map(c => det(M.map((r, i) => r.map((v, j) => j === c ? b[i] : v))) / D);
+}
+function fitAffine(rows, vals) {
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
+  rows.forEach((r, k) => { for (let i = 0; i < 3; i++) { b[i] += r[i] * vals[k]; for (let j = 0; j < 3; j++) M[i][j] += r[i] * r[j]; } });
+  return solve3(M, b);
+}
+async function loadPdfJs() {
+  if (window.pdfjsLib) return;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  await new Promise((ok, bad) => {
+    const el = document.createElement('script');
+    el.src = base + 'pdf.min.js'; el.onload = ok; el.onerror = () => bad(new Error('PDF reader did not load (need signal once).'));
+    document.head.appendChild(el);
+  });
+  const w = await (await fetch(base + 'pdf.worker.min.js')).text();
+  pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([w], { type: 'text/javascript' }));
+}
+async function importPdf(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const geo = findGeo(await pdfTexts(bytes));
+  if (!geo) throw new Error('no georeferencing found (needs a GeoPDF).');
+  await loadPdfJs();
+  const page = await (await pdfjsLib.getDocument({ data: bytes }).promise).getPage(1);
+  const [vx0, vy0, vx1, vy1] = page.view;
+  const bb = geo.bbox && geo.bbox.length === 4 ? geo.bbox : [vx0, vy0, vx1, vy1];
+  const vp = page.getViewport({ scale: Math.min(3, 3000 / Math.max(vx1 - vx0, vy1 - vy0)) });
+  const full = document.createElement('canvas');
+  full.width = Math.ceil(vp.width); full.height = Math.ceil(vp.height);
+  const ctx = full.getContext('2d');
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const [ax, ay] = vp.convertToViewportPoint(bb[0], bb[1]), [bx, by] = vp.convertToViewportPoint(bb[2], bb[3]);
+  const cx = Math.max(0, Math.floor(Math.min(ax, bx))), cy = Math.max(0, Math.floor(Math.min(ay, by)));
+  const cw = Math.min(full.width - cx, Math.ceil(Math.abs(bx - ax))), ch = Math.min(full.height - cy, Math.ceil(Math.abs(by - ay)));
+  const src = new Uint32Array(ctx.getImageData(cx, cy, cw, ch).data.buffer);
+
+  let g = geo.gpts;                       // lat, lon pairs
+  if (g.some((v, i) => i % 2 === 0 && Math.abs(v) > 90)) g = g.map((v, i) => g[i ^ 1]);
+  const lat0 = g[0], lon0 = g[1], rows = [], U = [], V = [];
+  for (let k = 0; k < g.length / 2; k++) { rows.push([1, g[2 * k + 1] - lon0, g[2 * k] - lat0]); U.push(geo.lpts[2 * k]); V.push(geo.lpts[2 * k + 1]); }
+  const cu = fitAffine(rows, U), cv = fitAffine(rows, V), d = cu[1] * cv[2] - cu[2] * cv[1];
+  const at = (u, v) => { const du = u - cu[0], dv = v - cv[0]; return [lat0 + (cu[1] * dv - cv[1] * du) / d, lon0 + (cv[2] * du - cu[2] * dv) / d]; };
+  const crs = map.options.crs;
+  const P = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => crs.project(L.latLng(...at(u, v))));
+  const minX = Math.min(...P.map(p => p.x)), maxX = Math.max(...P.map(p => p.x));
+  const minY = Math.min(...P.map(p => p.y)), maxY = Math.max(...P.map(p => p.y));
+  const asp = (maxX - minX) / (maxY - minY);
+  const W = asp >= 1 ? 2048 : Math.max(1, Math.round(2048 * asp)), H = asp >= 1 ? Math.max(1, Math.round(2048 / asp)) : 2048;
+  const lonA = Array.from({ length: W }, (_, i) => crs.unproject(L.point(minX + (i + .5) / W * (maxX - minX), 0)).lng - lon0);
+  const latA = Array.from({ length: H }, (_, j) => crs.unproject(L.point(0, maxY - (j + .5) / H * (maxY - minY))).lat - lat0);
+  const out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const octx = out.getContext('2d'), img = octx.createImageData(W, H), dst = new Uint32Array(img.data.buffer);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const u = cu[0] + cu[1] * lonA[i] + cu[2] * latA[j], v = cv[0] + cv[1] * lonA[i] + cv[2] * latA[j];
+    const sx = Math.floor(u * cw), sy = Math.floor((1 - v) * ch);
+    if (sx >= 0 && sy >= 0 && sx < cw && sy < ch) dst[j * W + i] = src[sy * cw + sx];
+  }
+  octx.putImageData(img, 0, 0);
+  const blob = await new Promise(r => out.toBlob(r));
+  if (pdfLayer) pdfLayer.remove();
+  const bounds = L.latLngBounds(crs.unproject(L.point(minX, minY)), crs.unproject(L.point(maxX, maxY)));
+  pdfLayer = L.imageOverlay(URL.createObjectURL(blob), bounds, { pane: 'pdf', opacity: +$('op').value }).addTo(map);
+  map.fitBounds(bounds);
+  $('pdfctl').hidden = $('pdfoff').hidden = false;
+  $('msg').textContent = 'Map placed. Check it lines up with the imagery.';
+}
+$('pdfbtn').onclick = () => $('pdf').click();
+$('pdf').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  $('msg').textContent = 'Reading map…';
+  try { await importPdf(file); } catch (err) { $('msg').textContent = 'Could not import: ' + err.message; }
+};
+$('op').oninput = () => pdfLayer?.setOpacity(+$('op').value);
+$('pdfoff').onclick = () => { pdfLayer?.remove(); pdfLayer = null; $('pdfctl').hidden = $('pdfoff').hidden = true; };
 function kmlFile() {
   if (pts.length < 3) { $('msg').textContent = 'Collect at least 3 points first.'; return null; }
   const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || 'Fire Perimeter';
