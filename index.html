@@ -12,7 +12,7 @@ body{display:flex;flex-direction:column}
 #map{flex:1;min-height:200px}
 #panel{padding:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #panel>p,input{grid-column:1/-1;margin:0}
-input,button{font:inherit;padding:12px;box-sizing:border-box}
+input,button,select{font:inherit;padding:12px;box-sizing:border-box}
 #start{font-weight:700}
 #handle{grid-column:1/-1;touch-action:none;padding:6px;border:0;background:none;color:inherit}
 #panel.min>:not(#handle,#result,#stats,#start,#edit,#msg){display:none}
@@ -29,6 +29,7 @@ input,button{font:inherit;padding:12px;box-sizing:border-box}
   <input id="incident" placeholder="Incident number">
   <button id="reset" style="grid-column:1/-1">Reset name and number</button>
   <p><b>Send KML to unit PFE</b></p>
+  <select id="shapemode" style="grid-column:1/-1"><option value="polygon">Polygon (perimeter, acres)</option><option value="line">Line (length)</option></select>
   <button id="start">Start walking</button>
   <button id="add">Add point</button>
   <button id="undo">Undo</button>
@@ -53,8 +54,13 @@ const map = L.map('map', { maxZoom: 22 }).setView([39, -112], 5);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   { maxZoom: 22, maxNativeZoom: 18, attribution: 'Imagery © Esri' }).addTo(map);
 const shape = L.polygon([], { color: 'red' }).addTo(map);
+const line = L.polyline([], { color: 'red' }).addTo(map);
+let mode = load('mode', 'polygon');
+const isLine = () => mode === 'line', need = () => isLine() ? 2 : 3;
 const me = L.circleMarker([0, 0], { radius: 7 });
 
+function miles() { let m = 0; for (let i = 1; i < pts.length; i++) m += map.distance(pts[i - 1], pts[i]); return m / 1609.344; }
+const sizeText = () => isLine() ? `${miles().toFixed(2)} mi (${Math.round(miles() * 5280).toLocaleString()} ft)` : `${acres().toFixed(1)} ac`;
 function acres() {
   if (pts.length < 3) return 0;
   const [lat0, lon0] = pts[0], k = 111320, c = Math.cos(lat0 * Math.PI / 180);
@@ -65,10 +71,11 @@ function acres() {
   }, 0)) / 2 / 4046.86;
 }
 function draw() {
-  shape.setLatLngs(pts);
+  shape.setLatLngs(isLine() ? [] : pts);
+  line.setLatLngs(isLine() ? pts : []);
   $('result').hidden = !finished || tracking;
-  $('result').textContent = pts.length < 3 ? 'Not enough points for acreage' : `Finished: ${acres().toFixed(1)} acres`;
-  $('stats').textContent = `${pts.length} points, ${acres().toFixed(1)} ac, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
+  $('result').textContent = pts.length < need() ? (isLine() ? 'Not enough points for a line' : 'Not enough points for acreage') : `Finished: ${isLine() ? sizeText() : acres().toFixed(1) + ' acres'}`;
+  $('stats').textContent = `${pts.length} points, ${sizeText()}, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
 }
 function addFix() { lastT = fix.t; pts.push([fix.lat, fix.lon]); store('pts', pts); }
 
@@ -109,9 +116,11 @@ $('reset').onclick = () => {
   if (!confirm('Reset fire name and incident number?')) return;
   for (const id of ['name', 'incident']) { $(id).value = ''; store(id, ''); }
 };
+$('shapemode').value = mode;
+$('shapemode').onchange = () => { mode = $('shapemode').value; store('mode', mode); draw(); };
 function info() {
   const name = $('name').value.trim() || 'Not entered', num = $('incident').value.trim() || 'Not entered';
-  return { subject: `Fire perimeter: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\nApprox. acres: ${acres().toFixed(1)}` };
+  return { subject: `${isLine() ? 'Fire line' : 'Fire perimeter'}: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\n${isLine() ? 'Approx. length: ' + sizeText() : 'Approx. acres: ' + acres().toFixed(1)}` };
 }
 const handles = L.layerGroup().addTo(map);
 const dot = L.divIcon({ className: '', iconSize: [24, 24],
@@ -275,18 +284,18 @@ $('pdf').onchange = async e => {
 $('op').oninput = () => pdfLayer?.setOpacity(+$('op').value);
 $('pdfoff').onclick = () => { pdfLayer?.remove(); pdfLayer = null; $('pdfctl').hidden = $('pdfoff').hidden = true; };
 function kmlFile() {
-  if (pts.length < 3) { $('msg').textContent = 'Collect at least 3 points first.'; return null; }
-  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || 'Fire Perimeter';
+  if (pts.length < need()) { $('msg').textContent = `Collect at least ${need()} points first.`; return null; }
+  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (isLine() ? 'Fire Line' : 'Fire Perimeter');
   const details = info().body.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const ring = [...pts, pts[0]].map(([a, o]) => `${o},${a},0`).join(' ');
+  const ring = (isLine() ? pts : [...pts, pts[0]]).map(([a, o]) => `${o},${a},0`).join(' ');
   const kml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
 <name>${safe}</name>
 <description>${details}
-Exported ${new Date().toISOString()}, approx. ${acres().toFixed(1)} acres</description>
+Exported ${new Date().toISOString()}, approx. ${isLine() ? miles().toFixed(2) + ' miles' : acres().toFixed(1) + ' acres'}</description>
 <Style><LineStyle><color>ff0000ff</color><width>3</width></LineStyle><PolyStyle><color>330000ff</color></PolyStyle></Style>
-<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>
+${isLine() ? `<LineString><tessellate>1</tessellate><coordinates>${ring}</coordinates></LineString>` : `<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>`}
 </Placemark></Document></kml>`;
   return new File([kml], title.replace(/[\\/:*?"<>|]/g, '-') + '.kml', { type: 'application/vnd.google-earth.kml+xml' });
 }
