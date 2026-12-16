@@ -5,5 +5,12 @@ const FILES = ['./', 'index.html', L + 'leaflet.min.css', L + 'leaflet.min.js', 
 self.addEventListener('install', e => e.waitUntil(
   caches.open('fp-v1').then(c => Promise.allSettled(FILES.map(f => c.add(f))))));
 self.addEventListener('fetch', e => {
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  e.respondWith(fetch(e.request).then(r => {
+    // keep symbol images for offline use after they have loaded once
+    if (r.ok && new URL(e.request.url).pathname.includes('/symbols/')) {
+      const copy = r.clone();
+      caches.open('fp-v1').then(c => c.put(e.request, copy));
+    }
+    return r;
+  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });

@@ -10,7 +10,7 @@
 html,body{height:100%;margin:0;font:16px system-ui,sans-serif}
 body{display:flex;flex-direction:column}
 #map{flex:1;min-height:200px}
-#panel{padding:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#panel{max-height:50vh;overflow-y:auto;padding:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #panel>p,input{grid-column:1/-1;margin:0}
 input,button,select{font:inherit;padding:12px;box-sizing:border-box}
 #start{font-weight:700}
@@ -30,11 +30,17 @@ input,button,select{font:inherit;padding:12px;box-sizing:border-box}
   <button id="reset" style="grid-column:1/-1">Reset name and number</button>
   <p><b>Send KML to unit PFE</b></p>
   <select id="shapemode" style="grid-column:1/-1"><option value="polygon">Polygon (perimeter, acres)</option><option value="line">Line (length)</option></select>
+  <select id="linetype" style="grid-column:1/-1" hidden></select>
   <button id="start">Start walking</button>
   <button id="add">Add point</button>
   <button id="undo">Undo</button>
   <button id="clear">Clear</button>
   <button id="edit" style="grid-column:1/-1">Edit shape</button>
+  <select id="marktype" style="grid-column:1/-1"></select>
+  <input id="marklabel" placeholder="Symbol label (optional)">
+  <button id="markadd">Place at my location</button>
+  <button id="markmode">Tap map to place: OFF</button>
+  <button id="markclear" style="grid-column:1/-1">Clear symbols</button>
   <button id="pdfbtn" style="grid-column:1/-1">Import PDF map</button>
   <input id="pdf" type="file" accept="application/pdf,.pdf" hidden>
   <label id="pdfctl" hidden style="grid-column:1/-1">Map opacity <input id="op" type="range" min="0.1" max="1" step="0.05" value="0.7"></label>
@@ -57,6 +63,20 @@ const shape = L.polygon([], { color: 'red' }).addTo(map);
 const line = L.polyline([], { color: 'red' }).addTo(map);
 let mode = load('mode', 'polygon');
 const isLine = () => mode === 'line', need = () => isLine() ? 2 : 3;
+// Names follow the NWCG PMS 936 symbology pages; code is the short badge shown on this map.
+const LINES = [['Uncontained Perimeter Line', '#ff0000'], ['Contained Fire Edge', '#000000'], ['Fire Edge (Field Collection)', '#ff0000'],
+  ['Completed Dozer Line', '#222222'], ['Completed Hand Line', '#222222'], ['Completed Plow Line', '#222222'],
+  ['Completed Mixed Construction Line', '#222222'], ['Completed Fuel Break', '#222222'], ['Completed Road as Line', '#222222'],
+  ['Planned Dozer Line', '#ff69b4'], ['Planned Hand Line', '#ff69b4'], ['Planned Mixed Construction Line', '#ff69b4'],
+  ['Planned Fuel Break', '#ff69b4'], ['Planned Burnout', '#ff69b4']];
+const POINTS = [['Incident Command Post', 'ICP'], ['Camp', 'CAMP'], ['Staging Area', 'STG'], ['Helibase', 'HB'], ['Helispot', 'H'],
+  ['Drop Point', 'DROP'], ['Dip Site', 'DIP'], ['Water Source', 'WTR'], ['Restricted Water Source', 'RWS'], ['Lookout', 'LO'],
+  ['Safety Hazards', 'HAZ'], ['Aerial Hazard', 'AHZ'], ['Airstrip or Airport', 'AP'], ['Aviation Check Point', 'ACP'],
+  ['Sling Site', 'SLG'], ['Mobile Retardant Base', 'MRB'], ['Mobile Weather Unit', 'MWU'], ['Repeater', 'RPT'], ['Structure Wrap', 'WRAP']];
+let ltype = load('ltype', LINES[0][0]);
+const lineColorOf = () => (LINES.find(l => l[0] === ltype) || LINES[0])[1];
+const featureType = () => isLine() ? ltype : 'Wildfire Daily Fire Perimeter';
+
 const me = L.circleMarker([0, 0], { radius: 7 });
 
 function miles() { let m = 0; for (let i = 1; i < pts.length; i++) m += map.distance(pts[i - 1], pts[i]); return m / 1609.344; }
@@ -73,6 +93,8 @@ function acres() {
 function draw() {
   shape.setLatLngs(isLine() ? [] : pts);
   line.setLatLngs(isLine() ? pts : []);
+  line.setStyle({ color: lineColorOf() });
+  $('linetype').hidden = !isLine();
   $('result').hidden = !finished || tracking;
   $('result').textContent = pts.length < need() ? (isLine() ? 'Not enough points for a line' : 'Not enough points for acreage') : `Finished: ${isLine() ? sizeText() : acres().toFixed(1) + ' acres'}`;
   $('stats').textContent = `${pts.length} points, ${sizeText()}, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
@@ -120,7 +142,8 @@ $('shapemode').value = mode;
 $('shapemode').onchange = () => { mode = $('shapemode').value; store('mode', mode); draw(); };
 function info() {
   const name = $('name').value.trim() || 'Not entered', num = $('incident').value.trim() || 'Not entered';
-  return { subject: `${isLine() ? 'Fire line' : 'Fire perimeter'}: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\n${isLine() ? 'Approx. length: ' + sizeText() : 'Approx. acres: ' + acres().toFixed(1)}` };
+  const sym = marks.length ? '\nSymbols: ' + marks.map(m => m.label ? `${m.type} (${m.label})` : m.type).join('; ') : '';
+  return { subject: `${isLine() ? 'Fire line' : 'Fire perimeter'}: ${name}, incident ${num}`, body: `Fire name: ${name}\nIncident number: ${num}\nFeature type: ${featureType()}\n${isLine() ? 'Approx. length: ' + sizeText() : 'Approx. acres: ' + acres().toFixed(1)}${sym}` };
 }
 const handles = L.layerGroup().addTo(map);
 const dot = L.divIcon({ className: '', iconSize: [24, 24],
@@ -148,6 +171,7 @@ function setEditing(on) {
 }
 $('edit').onclick = () => {
   if (tracking) return void ($('msg').textContent = 'Tap Stop before editing.');
+  if (!editing) setPlacing(false);
   setEditing(!editing);
 };
 map.on('moveend', showHandles);
@@ -283,20 +307,93 @@ $('pdf').onchange = async e => {
 };
 $('op').oninput = () => pdfLayer?.setOpacity(+$('op').value);
 $('pdfoff').onclick = () => { pdfLayer?.remove(); pdfLayer = null; $('pdfctl').hidden = $('pdfoff').hidden = true; };
+let marks = load('marks', []);
+const markLayer = L.layerGroup().addTo(map);
+for (const [n] of LINES) $('linetype').add(new Option(n, n));
+$('linetype').value = ltype;
+$('linetype').onchange = () => { ltype = $('linetype').value; store('ltype', ltype); draw(); };
+for (const [n, c] of POINTS) $('marktype').add(new Option(`${n} (${c})`, n));
+function drawMarks() {
+  markLayer.clearLayers();
+  marks.forEach((m, i) => {
+    const code = (POINTS.find(p => p[0] === m.type) || ['', '?'])[1];
+    const slug = m.type.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'width:40px;height:32px;display:flex;align-items:center;justify-content:center';
+    const badge = document.createElement('div');
+    badge.textContent = code;
+    badge.style.cssText = 'background:#0b3d91;color:#fff;border:2px solid #fff;border-radius:4px;font:bold 11px sans-serif;padding:0 4px;line-height:18px';
+    const tries = [`symbols/${slug}.svg`, `symbols/${slug}.png`], img = new Image();
+    img.style.cssText = 'width:32px;height:32px;object-fit:contain';
+    img.onerror = () => { const next = tries.shift(); if (next) img.src = next; else img.replaceWith(badge); };
+    img.onerror();
+    wrap.append(img);
+    const icon = L.divIcon({ className: '', html: wrap, iconSize: [40, 32], iconAnchor: [20, 16] });
+    const box = document.createElement('div'), t = document.createElement('b'), del = document.createElement('button');
+    t.textContent = m.label ? `${m.type}: ${m.label}` : m.type;
+    del.textContent = 'Delete symbol';
+    del.onclick = () => { marks.splice(i, 1); store('marks', marks); drawMarks(); };
+    box.append(t, document.createElement('br'), del);
+    L.marker([m.lat, m.lon], { icon }).bindPopup(box).addTo(markLayer);
+  });
+}
+function placeMark(lat, lon) {
+  marks.push({ lat, lon, type: $('marktype').value, label: $('marklabel').value.trim() });
+  store('marks', marks); drawMarks();
+  $('marklabel').value = '';
+}
+$('markadd').onclick = () => {
+  if (!fix || Date.now() - fix.t > 10000) return void ($('msg').textContent = 'No fresh GPS fix yet.');
+  placeMark(fix.lat, fix.lon);
+  $('msg').textContent = 'Symbol placed at your location.';
+};
+let placing = false;
+function setPlacing(on) {
+  placing = on;
+  $('markmode').textContent = 'Tap map to place: ' + (on ? 'ON' : 'OFF');
+  map.getContainer().style.cursor = on ? 'crosshair' : '';
+  if (on) { setEditing(false); $('msg').textContent = 'Tap the map to place the selected symbol.'; }
+}
+$('markmode').onclick = () => setPlacing(!placing);
+map.on('click', e => {
+  if (!placing) return;
+  const type = $('marktype').value;
+  placeMark(e.latlng.lat, e.latlng.lng);
+  $('msg').textContent = `${type} placed. Tap a symbol to delete it.`;
+});
+$('markclear').onclick = () => { if (marks.length && confirm('Delete all symbols?')) { marks = []; store('marks', marks); drawMarks(); } };
+drawMarks();
+
 function kmlFile() {
-  if (pts.length < need()) { $('msg').textContent = `Collect at least ${need()} points first.`; return null; }
-  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (isLine() ? 'Fire Line' : 'Fire Perimeter');
-  const details = info().body.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const hasShape = pts.length >= need();
+  if (!hasShape && !marks.length) { $('msg').textContent = `Collect at least ${need()} points or place a symbol first.`; return null; }
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (!hasShape ? 'Fire Symbols' : isLine() ? 'Fire Line' : 'Fire Perimeter');
+  const kc = (hex, a = 'ff') => a + hex.slice(5, 7) + hex.slice(3, 5) + hex.slice(1, 3);
+  const data = t => `<ExtendedData><Data name="FeatureType"><value>${esc(t)}</value></Data><Data name="FireName"><value>${esc($('name').value.trim())}</value></Data><Data name="IncidentNumber"><value>${esc($('incident').value.trim())}</value></Data></ExtendedData>`;
   const ring = (isLine() ? pts : [...pts, pts[0]]).map(([a, o]) => `${o},${a},0`).join(' ');
+  const size = isLine() ? miles().toFixed(2) + ' miles' : acres().toFixed(1) + ' acres';
+  const geom = isLine()
+    ? `<LineString><tessellate>1</tessellate><coordinates>${ring}</coordinates></LineString>`
+    : `<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+  const shapePm = !hasShape ? '' : `<Placemark>
+<name>${esc(title)}</name>
+<description>${esc(info().body)}\nExported ${new Date().toISOString()}, approx. ${size}</description>
+${data(featureType())}
+<Style><LineStyle><color>${kc(isLine() ? lineColorOf() : '#ff0000')}</color><width>3</width></LineStyle><PolyStyle><color>${kc('#ff0000', '33')}</color></PolyStyle></Style>
+${geom}
+</Placemark>`;
+  const markPms = marks.map(m => `<Placemark>
+<name>${esc(m.label || m.type)}</name>
+<description>${esc(m.type)}${m.label ? ': ' + esc(m.label) : ''}</description>
+${data(m.type)}
+<Point><coordinates>${m.lon},${m.lat},0</coordinates></Point>
+</Placemark>`).join('\n');
   const kml = `<?xml version="1.0" encoding="UTF-8"?>
-<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
-<name>${safe}</name>
-<description>${details}
-Exported ${new Date().toISOString()}, approx. ${isLine() ? miles().toFixed(2) + ' miles' : acres().toFixed(1) + ' acres'}</description>
-<Style><LineStyle><color>ff0000ff</color><width>3</width></LineStyle><PolyStyle><color>330000ff</color></PolyStyle></Style>
-${isLine() ? `<LineString><tessellate>1</tessellate><coordinates>${ring}</coordinates></LineString>` : `<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>`}
-</Placemark></Document></kml>`;
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+${shapePm}
+${markPms}
+</Document></kml>`;
   return new File([kml], title.replace(/[\\/:*?"<>|]/g, '-') + '.kml', { type: 'application/vnd.google-earth.kml+xml' });
 }
 function download(file) {

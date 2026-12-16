@@ -1,0 +1,22 @@
+Put official NWCG symbol images in this folder using these exact file names.
+Use .svg or .png (svg is tried first). Any symbol without a file shows a blue badge instead.
+
+incident-command-post.svg or .png    (Incident Command Post)
+camp.svg or .png    (Camp)
+staging-area.svg or .png    (Staging Area)
+helibase.svg or .png    (Helibase)
+helispot.svg or .png    (Helispot)
+drop-point.svg or .png    (Drop Point)
+dip-site.svg or .png    (Dip Site)
+water-source.svg or .png    (Water Source)
+restricted-water-source.svg or .png    (Restricted Water Source)
+lookout.svg or .png    (Lookout)
+safety-hazards.svg or .png    (Safety Hazards)
+aerial-hazard.svg or .png    (Aerial Hazard)
+airstrip-or-airport.svg or .png    (Airstrip or Airport)
+aviation-check-point.svg or .png    (Aviation Check Point)
+sling-site.svg or .png    (Sling Site)
+mobile-retardant-base.svg or .png    (Mobile Retardant Base)
+mobile-weather-unit.svg or .png    (Mobile Weather Unit)
+repeater.svg or .png    (Repeater)
+structure-wrap.svg or .png    (Structure Wrap)
