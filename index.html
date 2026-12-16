@@ -47,8 +47,10 @@ input[type=checkbox]{padding:0;width:20px;height:20px;margin-right:8px;vertical-
   <div id="pg2" class="pg" hidden>
     <select id="dkind" style="grid-column:1/-1"><option value="line">ICS line</option><option value="area">Area</option><option value="symbol">Symbol</option></select>
     <select id="dtype" style="grid-column:1/-1"></select>
-    <img id="typeimg" alt="" style="grid-column:1/-1;justify-self:start;max-height:44px;max-width:100%">
+    <img id="typeimg" alt="" style="grid-column:1/-1;justify-self:start;max-height:48px;max-width:100%;background:#fff;padding:4px;border-radius:6px;color:#c00;font-size:13px">
+    <p id="typenote" style="color:#c00;font-size:13px" hidden></p>
     <input id="marklabel" placeholder="Label (optional)">
+    <label id="rotrow" style="grid-column:1/-1">Rotation <input type="range" id="rot" min="0" max="355" step="5" value="0"> <span id="rotval">0°</span></label>
     <button id="dstart" class="keep" style="grid-column:1/-1">Start drawing</button>
     <label id="walkrow" style="grid-column:1/-1"><input type="checkbox" id="walk">Add points as I walk</label>
     <button id="fin" class="keep">Finish</button>
@@ -61,6 +63,7 @@ input[type=checkbox]{padding:0;width:20px;height:20px;margin-right:8px;vertical-
     <input id="pdf" type="file" accept="application/pdf,.pdf" hidden>
     <label id="pdfctl" hidden style="grid-column:1/-1">Map opacity <input id="op" type="range" min="0.1" max="1" step="0.05" value="0.7"></label>
     <button id="pdfoff" style="grid-column:1/-1" hidden>Remove PDF map</button>
+    <button id="chk" style="grid-column:1/-1">Check symbol files</button>
   </div>
   <p id="msg"></p>
 </div>
@@ -374,12 +377,14 @@ function decorate(f, group) {
   }
   if (zig.length > 1) L.polyline(zig, { color, weight: 2, interactive: false }).addTo(group);
 }
-function askDelete(e, text, onDel) {
+function askDelete(e, text, onDel, extra) {
   if (drawing) return;
   const box = document.createElement('div'), t = document.createElement('b'), b = document.createElement('button');
   t.textContent = text; b.textContent = 'Delete';
   b.onclick = () => { onDel(); map.closePopup(); };
-  box.append(t, document.createElement('br'), b);
+  box.append(t, document.createElement('br'));
+  if (extra) box.append(extra, document.createElement('br'));
+  box.append(b);
   L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
 }
 const nameOf = x => x.label ? `${x.type}: ${x.label}` : x.type;
@@ -403,23 +408,38 @@ function drawMarks() {
   marks.forEach((m, i) => {
     const code = m.type.split(/\s+/).map(w => w[0]).join('').slice(0, 4).toUpperCase();
     const wrap = document.createElement('div');
+    const spin = () => { wrap.style.transform = `rotate(${m.rot || 0}deg)`; };
     wrap.style.cssText = 'width:40px;height:32px;display:flex;align-items:center;justify-content:center';
+    spin();
     const badge = document.createElement('div');
     badge.textContent = code;
     badge.style.cssText = 'background:#0b3d91;color:#fff;border:2px solid #fff;border-radius:4px;font:bold 11px sans-serif;padding:0 4px;line-height:18px';
     const tries = [`symbols/${slug(m.type)}.svg`, `symbols/${slug(m.type)}.png`], img = new Image();
-    img.style.cssText = 'width:32px;height:32px;object-fit:contain';
+    img.style.cssText = 'width:32px;height:32px;object-fit:contain;filter:drop-shadow(0 0 2px #fff)';
     img.onerror = () => { const next = tries.shift(); if (next) img.src = next; else img.replaceWith(badge); };
     img.onerror();
     wrap.append(img);
+    const ctl = document.createElement('label'), slider = document.createElement('input'), val = document.createElement('span');
+    slider.type = 'range'; slider.min = 0; slider.max = 355; slider.step = 5; slider.value = m.rot || 0;
+    val.textContent = ` ${m.rot || 0}°`;
+    ctl.append('Rotate ', slider, val);
+    slider.oninput = () => { m.rot = +slider.value; val.textContent = ` ${m.rot}°`; spin(); };
+    slider.onchange = () => store('marks', marks);
     L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: wrap, iconSize: [40, 32], iconAnchor: [20, 16] }) })
-      .addTo(markLayer).on('click', e => askDelete(e, nameOf(m), () => { marks.splice(i, 1); store('marks', marks); drawMarks(); }));
+      .addTo(markLayer).on('click', e => askDelete(e, nameOf(m), () => { marks.splice(i, 1); store('marks', marks); drawMarks(); }, ctl));
   });
 }
 map.on('zoomend', () => { renderFeats(); renderCur(); });
 
 const kind = () => $('dkind').value, isGeom = () => kind() !== 'symbol';
+function setPreview(img, name) {
+  const note = $('typenote');
+  note.hidden = true; img.hidden = false;
+  img.onerror = () => { img.hidden = true; note.hidden = false; note.textContent = `No preview: symbols/${slug(name)}.svg was not found on the site.`; };
+  img.src = `symbols/${slug(name)}.svg`;
+}
 function syncDrawUI() {
+  $('rotrow').hidden = isGeom();
   for (const id of ['fin', 'vundo', 'dcancel', 'walkrow']) $(id).hidden = !isGeom();
   $('vgps').textContent = isGeom() ? 'Add my location' : 'Place at my location';
   $('fin').textContent = kind() === 'line' ? 'Finish line' : 'Finish area';
@@ -431,14 +451,14 @@ function fillDTypes() {
   for (const n of names) sel.add(new Option(n, n));
   const saved = load('d_' + kind(), names[0]);
   sel.value = names.includes(saved) ? saved : names[0];
-  $('typeimg').src = `symbols/${slug(sel.value)}.svg`;
+  setPreview($('typeimg'), sel.value);
   syncDrawUI();
 }
 $('dkind').value = load('dkind', 'line');
 $('dkind').onchange = () => { store('dkind', kind()); cur = null; renderCur(); fillDTypes(); };
 $('dtype').onchange = () => {
   store('d_' + kind(), $('dtype').value);
-  $('typeimg').src = `symbols/${slug($('dtype').value)}.svg`;
+  setPreview($('typeimg'), $('dtype').value);
   if (cur) { cur.type = $('dtype').value; renderCur(); }
 };
 fillDTypes();
@@ -450,10 +470,10 @@ function addVertex(lat, lon) {
   $('msg').textContent = `${cur.pts.length} points. Tap Finish when done.`;
 }
 function placeMark(lat, lon) {
-  marks.push({ lat, lon, type: $('dtype').value, label: $('marklabel').value.trim() });
+  marks.push({ lat, lon, type: $('dtype').value, label: $('marklabel').value.trim(), rot: +$('rot').value || 0 });
   store('marks', marks); drawMarks();
   $('marklabel').value = '';
-  $('msg').textContent = `${$('dtype').value} placed. Tap a symbol to delete it.`;
+  $('msg').textContent = `${$('dtype').value} placed. To rotate or delete it, stop drawing and tap it.`;
 }
 function finish() {
   if (!cur) return;
@@ -493,6 +513,16 @@ $('vgps').onclick = () => {
   if (isGeom()) addVertex(fix.lat, fix.lon); else placeMark(fix.lat, fix.lon);
 };
 $('dcancel').onclick = () => { cur = null; renderCur(); $('msg').textContent = 'Drawing cancelled.'; };
+$('chk').onclick = async () => {
+  const all = [...LINES.map(l => l[0]), ...POLYS.map(p => p[0]), ...POINTS], missing = [];
+  $('msg').textContent = 'Checking symbol files…';
+  await Promise.all(all.map(async n => {
+    const f = slug(n) + '.svg';
+    try { if (!(await fetch('symbols/' + f, { cache: 'no-store' })).ok) missing.push(f); } catch { missing.push(f); }
+  }));
+  $('msg').textContent = missing.length ? `${missing.length} of ${all.length} symbol files missing: ${missing.sort().join(', ')}` : `All ${all.length} symbol files found.`;
+};
+$('rot').oninput = () => { $('rotval').textContent = $('rot').value + '°'; };
 $('walk').onchange = () => { if ($('walk').checked) keepAwake(); };
 $('dlast').onclick = () => {
   if (isGeom()) { feats.pop(); store('feats', feats); renderFeats(); } else { marks.pop(); store('marks', marks); drawMarks(); }
@@ -519,10 +549,10 @@ function kmlFile() {
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (hasShape ? 'Fire Perimeter' : 'Fire Drawing');
   const kc = (hex, a = 'ff') => a + hex.slice(5, 7) + hex.slice(3, 5) + hex.slice(1, 3);
-  const data = t => `<ExtendedData><Data name="FeatureType"><value>${esc(t)}</value></Data><Data name="FireName"><value>${esc($('name').value.trim())}</value></Data><Data name="IncidentNumber"><value>${esc($('incident').value.trim())}</value></Data></ExtendedData>`;
+  const data = (t, x = '') => `<ExtendedData>${x}<Data name="FeatureType"><value>${esc(t)}</value></Data><Data name="FireName"><value>${esc($('name').value.trim())}</value></Data><Data name="IncidentNumber"><value>${esc($('incident').value.trim())}</value></Data></ExtendedData>`;
   const cs = a => a.map(([la, lo]) => `${lo},${la},0`).join(' ');
   const poly = a => `<Polygon><outerBoundaryIs><LinearRing><coordinates>${cs([...a, a[0]])}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
-  const pm = (name, desc, type, style, geom) => `<Placemark>\n<name>${esc(name)}</name>\n<description>${esc(desc)}</description>\n${data(type)}\n<Style>${style}</Style>\n${geom}\n</Placemark>`;
+  const pm = (name, desc, type, style, geom, x) => `<Placemark>\n<name>${esc(name)}</name>\n<description>${esc(desc)}</description>\n${data(type, x)}\n<Style>${style}</Style>\n${geom}\n</Placemark>`;
   const polyStyleKml = (p, a) => `<LineStyle><color>${kc(p[1])}</color><width>3</width></LineStyle><PolyStyle><color>${kc(p[2], a)}</color></PolyStyle>`;
   const parts = [];
   if (hasShape) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, 'Wildfire Perimeter', polyStyleKml(POLYS[0], '66'), poly(pts)));
@@ -531,7 +561,7 @@ function kmlFile() {
       `<LineString><tessellate>1</tessellate><coordinates>${cs(f.pts)}</coordinates></LineString>`));
     else parts.push(pm(f.label || f.type, f.type, f.type, polyStyleKml(POLYS.find(p => p[0] === f.type) || POLYS[0], '66'), poly(f.pts)));
   }
-  for (const m of marks) parts.push(pm(m.label || m.type, m.type, m.type, '', `<Point><coordinates>${m.lon},${m.lat},0</coordinates></Point>`));
+  for (const m of marks) parts.push(pm(m.label || m.type, m.type, m.type, `<IconStyle><heading>${m.rot || 0}</heading></IconStyle>`, `<Point><coordinates>${m.lon},${m.lat},0</coordinates></Point>`, `<Data name="Rotation"><value>${m.rot || 0}</value></Data>`));
   const kml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
 ${parts.join('\n')}
