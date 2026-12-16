@@ -402,14 +402,24 @@ function renderCur() {
   else (cur.pts.length > 2 ? L.polygon : L.polyline)(cur.pts, { ...polyStyle(cur.type), interactive: false }).addTo(curLayer);
   for (const q of cur.pts) L.circleMarker(q, { radius: 4, color: '#fff', weight: 2, fillColor: '#06c', fillOpacity: 1, interactive: false }).addTo(curLayer);
 }
+const ui = new Map();
+let sel = null;
+function select(m) {
+  sel = m;
+  for (const [k, u] of ui) u.wrap.style.background = k === m ? 'rgba(0,160,255,.35)' : '';
+  if (m) { $('rot').value = m.rot || 0; $('rotval').textContent = (m.rot || 0) + '°'; }
+}
 function drawMarks() {
   markLayer.clearLayers();
+  ui.clear();
   marks.forEach((m, i) => {
     const code = m.type.split(/\s+/).map(w => w[0]).join('').slice(0, 4).toUpperCase();
     const wrap = document.createElement('div');
     const spin = () => { wrap.style.transform = `rotate(${m.rot || 0}deg)`; };
     wrap.style.cssText = 'width:40px;height:32px;display:flex;align-items:center;justify-content:center';
     spin();
+    ui.set(m, { wrap, spin });
+    if (m === sel) wrap.style.background = 'rgba(0,160,255,.35)';
     const badge = document.createElement('div');
     badge.textContent = code;
     badge.style.cssText = 'background:#0b3d91;color:#fff;border:2px solid #fff;border-radius:4px;font:bold 11px sans-serif;padding:0 4px;line-height:18px';
@@ -425,7 +435,10 @@ function drawMarks() {
     slider.oninput = () => { m.rot = +slider.value; val.textContent = ` ${m.rot}°`; spin(); };
     slider.onchange = () => store('marks', marks);
     L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: wrap, iconSize: [40, 32], iconAnchor: [20, 16] }) })
-      .addTo(markLayer).on('click', e => askDelete(e, nameOf(m), () => { marks.splice(i, 1); store('marks', marks); drawMarks(); }, ctl));
+      .addTo(markLayer).on('click', e => {
+        if (drawing && !isGeom()) { select(m); $('msg').textContent = `${nameOf(m)} selected. Use the Rotation slider to turn it.`; }
+        else askDelete(e, nameOf(m), () => { marks.splice(i, 1); store('marks', marks); drawMarks(); }, ctl);
+      });
   });
 }
 map.on('zoomend', () => { renderFeats(); renderCur(); });
@@ -454,7 +467,7 @@ function fillDTypes() {
   syncDrawUI();
 }
 $('dkind').value = load('dkind', 'line');
-$('dkind').onchange = () => { store('dkind', kind()); cur = null; renderCur(); fillDTypes(); };
+$('dkind').onchange = () => { store('dkind', kind()); select(null); cur = null; renderCur(); fillDTypes(); };
 $('dtype').onchange = () => {
   store('d_' + kind(), $('dtype').value);
   setPreview($('typeimg'), $('dtype').value);
@@ -471,8 +484,9 @@ function addVertex(lat, lon) {
 function placeMark(lat, lon) {
   marks.push({ lat, lon, type: $('dtype').value, label: $('marklabel').value.trim(), rot: +$('rot').value || 0 });
   store('marks', marks); drawMarks();
+  select(marks[marks.length - 1]);
   $('marklabel').value = '';
-  $('msg').textContent = `${$('dtype').value} placed. To rotate or delete it, stop drawing and tap it.`;
+  $('msg').textContent = `${$('dtype').value} placed. Use the Rotation slider to turn it, or tap another symbol to select it.`;
 }
 function finish() {
   if (!cur) return;
@@ -512,7 +526,11 @@ $('vgps').onclick = () => {
   if (isGeom()) addVertex(fix.lat, fix.lon); else placeMark(fix.lat, fix.lon);
 };
 $('dcancel').onclick = () => { cur = null; renderCur(); $('msg').textContent = 'Drawing cancelled.'; };
-$('rot').oninput = () => { $('rotval').textContent = $('rot').value + '°'; };
+$('rot').oninput = () => {
+  const v = +$('rot').value;
+  $('rotval').textContent = v + '°';
+  if (sel && marks.includes(sel)) { sel.rot = v; const u = ui.get(sel); if (u) u.spin(); store('marks', marks); }
+};
 $('walk').onchange = () => { if ($('walk').checked) keepAwake(); };
 $('dlast').onclick = () => {
   if (isGeom()) { feats.pop(); store('feats', feats); renderFeats(); } else { marks.pop(); store('marks', marks); drawMarks(); }
