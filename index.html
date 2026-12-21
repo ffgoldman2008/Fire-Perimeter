@@ -35,6 +35,8 @@ input[type=checkbox]{padding:0;width:20px;height:20px;margin-right:8px;vertical-
     <input id="name" placeholder="Fire name">
     <input id="incident" placeholder="Incident number">
     <button id="reset" style="grid-column:1/-1">Reset name and number</button>
+    <select id="cmode" style="grid-column:1/-1"><option value="polygon">Collect a polygon (perimeter, acres)</option><option value="line">Collect a line (length)</option></select>
+    <select id="ctype" style="grid-column:1/-1" hidden></select>
     <p><b>Send KML to unit PFE</b></p>
     <button id="start" class="keep">Start walking</button>
     <button id="add">Add point</button>
@@ -77,6 +79,10 @@ const map = L.map('map', { maxZoom: 22 }).setView([39, -112], 5);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   { maxZoom: 22, maxNativeZoom: 18, attribution: 'Imagery © Esri' }).addTo(map);
 const shape = L.polygon([], { color: 'red' }).addTo(map);
+const collLine = L.polyline([], { color: 'red' }).addTo(map), collLayer = L.layerGroup().addTo(map);
+let cmode = load('cmode', 'polygon'), ctype = load('ctype', LINES[0][0]), lastKey = '';
+if (!LINES.some(l => l[0] === ctype)) ctype = LINES[0][0];
+const isLine = () => cmode === 'line', need = () => isLine() ? 2 : 3;
 // Names and artwork come from the NIFS 2026 symbol set in the symbols folder.
 const LINES = [["Access Route", "#55ff00"], ["Aerial Hazard (Line)", "#a900e6"], ["Aviation Route", "#a900e6"], ["Break Line", "#ffff00"], ["Completed - Inspected (Line)", "#4ce600"], ["Completed - Ready for Inspection (Line)", "#ffff00"], ["Completed Burnout", "#000000"], ["Completed Dozer Line", "#000000"], ["Completed Fuel Break", "#000000"], ["Completed Hand Line", "#000000"], ["Completed Mixed Construction Line", "#000000"], ["Completed Plow Line", "#000000"], ["Completed Road as Line", "#000000"], ["Contained Fire Edge", "#000000"], ["Escape Route", "#38a800"], ["Fence", "#cc0017"], ["Fire Edge (Field Collection)", "#e60000"], ["Highlighted Feature", "#ffff00"], ["Hoselay", "#0070ff"], ["In Progress (Line)", "#ffaa00"], ["In Use - Fire Management (Line)", "#ff00c5"], ["Management Action Point", "#ffaa00"], ["Needs Assessment (Line)", "#c500ff"], ["Other (Line)", "#6e6e6e"], ["Other - See Comments (Line)", "#cccccc"], ["Planned Burnout", "#ff00c5"], ["Planned Dozer Line", "#fe00c4"], ["Planned Fuel Break", "#fe00c5"], ["Planned Hand Line", "#ff00c5"], ["Planned Mixed Construction Line", "#ff00c5"], ["Planned Plow Line", "#ff00c5"], ["Planned Road as Line", "#ff00c5"], ["Primary Strategic Line", "#1a82ca"], ["Proposed Line", "#ff00c5"], ["Proposed Strategic Line", "#bad913"], ["Repair Deferred (Line)", "#7ab2dd"], ["Repair Line", "#a88848"], ["Repair Needed (Line)", "#ff0000"], ["Retardant Drop", "#ff7f7f"], ["Road Repair (Line)", "#a88848"], ["Secondary Strategic Line", "#48d1cc"], ["Temporary Flight Restriction", "#7ab6f5"], ["Uncontained Fire Edge", "#e60000"]];
 const POLYS = [["Wildfire Perimeter", "#ff5959", "#ffd5d5"], ["Prescribed Fire Perimeter", "#ffc859", "#ffe2ac"], ["IR Heat Perimeter", "#ff5252", "#ff5252"], ["IR Intense Heat", "#ff5252", "#ff5252"], ["IR Scattered Heat", "#ff5252", "#ff5252"], ["Hazardous Area", "#595959", "#ffff59"], ["Other Area", "#7b7b7b", "#7b7b7b"], ["Cloud Cover or No Data", "#878787", "#878787"]];
@@ -94,12 +100,18 @@ function acres() {
     return s + p[0] * q[1] - q[0] * p[1];
   }, 0)) / 2 / 4046.86;
 }
+function miles() { let m = 0; for (let i = 1; i < pts.length; i++) m += map.distance(pts[i - 1], pts[i]); return m / 1609.344; }
+const lenText = () => `${miles().toFixed(2)} mi (${Math.round(miles() * 5280).toLocaleString()} ft)`;
 function draw() {
-  shape.setLatLngs(pts);
+  shape.setLatLngs(isLine() ? [] : pts);
   shape.setStyle({ color: POLYS[0][1], fillColor: POLYS[0][2], fillOpacity: 0.35 });
+  collLine.setLatLngs(isLine() ? pts : []);
+  if (isLine()) collLine.setStyle(lineStyle(ctype));
+  const key = `${cmode}|${ctype}|${map.getZoom()}|${pts.length}|${pts.reduce((t, q) => t + q[0] + q[1], 0)}`;
+  if (key !== lastKey) { lastKey = key; collLayer.clearLayers(); if (isLine()) decorate({ type: ctype, pts }, collLayer); }
   $('result').hidden = !finished || tracking;
-  $('result').textContent = pts.length < 3 ? 'Not enough points for acreage' : `Finished: ${acres().toFixed(1)} acres`;
-  $('stats').textContent = `${pts.length} points, ${acres().toFixed(1)} ac, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
+  $('result').textContent = pts.length < need() ? (isLine() ? 'Not enough points for a line' : 'Not enough points for acreage') : `Finished: ${isLine() ? lenText() : acres().toFixed(1) + ' acres'}`;
+  $('stats').textContent = `${pts.length} points, ${isLine() ? lenText() : acres().toFixed(1) + ' ac'}, GPS ${fix ? '±' + Math.round(fix.acc) + ' m' : 'waiting'}`;
 }
 function addFix() { lastT = fix.t; pts.push([fix.lat, fix.lon]); store('pts', pts); }
 
@@ -147,8 +159,8 @@ function info() {
   const bits = [];
   if (feats.length) bits.push('Drawn lines and areas: ' + feats.map(nm).join('; '));
   if (marks.length) bits.push('Symbols: ' + marks.map(nm).join('; '));
-  return { subject: `Fire perimeter: ${name}, incident ${num}`,
-    body: [`Fire name: ${name}`, `Incident number: ${num}`, 'Feature type: Wildfire Perimeter', `Approx. acres: ${acres().toFixed(1)}`, ...bits].join('\n') };
+  return { subject: `${isLine() ? 'Fire line' : 'Fire perimeter'}: ${name}, incident ${num}`,
+    body: [`Fire name: ${name}`, `Incident number: ${num}`, `Feature type: ${isLine() ? ctype : 'Wildfire Perimeter'}`, isLine() ? `Approx. length: ${lenText()}` : `Approx. acres: ${acres().toFixed(1)}`, ...bits].join('\n') };
 }
 const handles = L.layerGroup().addTo(map);
 const dot = L.divIcon({ className: '', iconSize: [24, 24],
@@ -549,13 +561,18 @@ function showPage(n) {
 }
 $('tab1').onclick = () => showPage(1);
 $('tab2').onclick = () => showPage(2);
+for (const [n] of LINES) $('ctype').add(new Option(n, n));
+$('cmode').value = cmode; $('ctype').value = ctype; $('ctype').hidden = !isLine();
+$('cmode').onchange = () => { cmode = $('cmode').value; store('cmode', cmode); $('ctype').hidden = !isLine(); draw(); };
+$('ctype').onchange = () => { ctype = $('ctype').value; store('ctype', ctype); draw(); };
+map.on('zoomend', draw);
 renderFeats(); drawMarks();
 
 function kmlFile() {
-  const hasShape = pts.length >= 3;
-  if (!hasShape && !marks.length && !feats.length) { $('msg').textContent = 'Collect at least 3 points, or draw something, first.'; return null; }
+  const hasShape = pts.length >= need();
+  if (!hasShape && !marks.length && !feats.length) { $('msg').textContent = `Collect at least ${need()} points, or draw something, first.`; return null; }
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (hasShape ? 'Fire Perimeter' : 'Fire Drawing');
+  const title = [$('name').value.trim(), $('incident').value.trim()].filter(Boolean).join(' ') || (hasShape ? (isLine() ? 'Fire Line' : 'Fire Perimeter') : 'Fire Drawing');
   const kc = (hex, a = 'ff') => a + hex.slice(5, 7) + hex.slice(3, 5) + hex.slice(1, 3);
   const data = (t, x = '') => `<ExtendedData>${x}<Data name="FeatureType"><value>${esc(t)}</value></Data><Data name="FireName"><value>${esc($('name').value.trim())}</value></Data><Data name="IncidentNumber"><value>${esc($('incident').value.trim())}</value></Data></ExtendedData>`;
   const cs = a => a.map(([la, lo]) => `${lo},${la},0`).join(' ');
@@ -563,7 +580,9 @@ function kmlFile() {
   const pm = (name, desc, type, style, geom, x) => `<Placemark>\n<name>${esc(name)}</name>\n<description>${esc(desc)}</description>\n${data(type, x)}\n<Style>${style}</Style>\n${geom}\n</Placemark>`;
   const polyStyleKml = (p, a) => `<LineStyle><color>${kc(p[1])}</color><width>3</width></LineStyle><PolyStyle><color>${kc(p[2], a)}</color></PolyStyle>`;
   const parts = [];
-  if (hasShape) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, 'Wildfire Perimeter', polyStyleKml(POLYS[0], '66'), poly(pts)));
+  if (hasShape && isLine()) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, ctype, `<LineStyle><color>${kc(colorOf(ctype))}</color><width>3</width></LineStyle>`,
+    `<LineString><tessellate>1</tessellate><coordinates>${cs(pts)}</coordinates></LineString>`));
+  else if (hasShape) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, 'Wildfire Perimeter', polyStyleKml(POLYS[0], '66'), poly(pts)));
   for (const f of feats) {
     if (f.kind === 'line') parts.push(pm(f.label || f.type, f.type, f.type, `<LineStyle><color>${kc(colorOf(f.type))}</color><width>3</width></LineStyle>`,
       `<LineString><tessellate>1</tessellate><coordinates>${cs(f.pts)}</coordinates></LineString>`));
