@@ -86,8 +86,10 @@ const LINES = [["Access Route", "#55ff00"], ["Aerial Hazard (Line)", "#a900e6"],
 const POLYS = [["Wildfire Perimeter", "#ff5959", "#ffd5d5"], ["Prescribed Fire Perimeter", "#ffc859", "#ffe2ac"], ["IR Heat Perimeter", "#ff5252", "#ff5252"], ["IR Intense Heat", "#ff5252", "#ff5252"], ["IR Scattered Heat", "#ff5252", "#ff5252"], ["Hazardous Area", "#595959", "#ffff59"], ["Other Area", "#7b7b7b", "#7b7b7b"], ["Cloud Cover or No Data", "#878787", "#878787"]];
 const POINTS = ["Aerial Hazard", "Airstrip or Airport", "Aviation Check Point", "Branch Break", "Bridge", "Camp", "Clean Up Area", "Closure", "Completed - Inspected", "Completed - Ready for Inspection", "Culvert", "Defensible - Prep and Hold", "Defensible - Stand Alone", "Dip Site", "Division Break", "Dozer Push", "Draft Site", "Drop Point", "Fence - Cut-Damaged", "Fire Origin", "Fire Station", "Gate", "Hazard", "Hazard Tree", "Helibase", "Helispot", "Hot Spot - Spot Fire", "Hydrant", "IR Isolated Heat Source", "In Progress", "In Use - Fire Management", "Incident Command Post", "Internet Access", "Invasive Plant", "Landing or Log Deck", "Landmark", "Lookout", "Medical", "Mobile Retardant Base", "Mobile Weather Unit", "Needs Assessment", "Non-Defensible - Prep and Leave", "Non-Defensible - Rescue Drive-By", "Other", "Other - See Comments", "Other Property", "Possible IR Heat Source", "Pump", "Repair Deferred", "Repair Needed", "Repair Point", "Repeater", "Resource Location", "Restricted Water Source", "Retardant in Avoidance Area", "Road Repair", "Safety Zone", "Slash Pile", "Sling Site", "Staging Area", "Strategic Action Point", "Stream Crossing", "Structure Wrap", "UAS Launch and Recovery", "Unimproved Landing Area", "Unknown", "Value at Risk", "Water Tank", "Zone Break"];
 const slug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-let cmode = load('cmode', 'polygon'), ctype = load('ctype', LINES[0][0]), lastKey = '';
-if (!LINES.some(l => l[0] === ctype)) ctype = LINES[0][0];
+const PLAIN = 'Plain red line (matches perimeter)';
+let cmode = load('cmode', 'polygon'), ctype = load('ctype', PLAIN), lastKey = '';
+if (ctype !== PLAIN && !LINES.some(l => l[0] === ctype)) ctype = PLAIN;
+const ctypeName = () => ctype === PLAIN ? 'Perimeter Line' : ctype;   // name used in the KML and email
 
 const me = L.circleMarker([0, 0], { radius: 7 });
 
@@ -160,7 +162,7 @@ function info() {
   if (feats.length) bits.push('Drawn lines and areas: ' + feats.map(nm).join('; '));
   if (marks.length) bits.push('Symbols: ' + marks.map(nm).join('; '));
   return { subject: `${isLine() ? 'Fire line' : 'Fire perimeter'}: ${name}, incident ${num}`,
-    body: [`Fire name: ${name}`, `Incident number: ${num}`, `Feature type: ${isLine() ? ctype : 'Wildfire Perimeter'}`, isLine() ? `Approx. length: ${lenText()}` : `Approx. acres: ${acres().toFixed(1)}`, ...bits].join('\n') };
+    body: [`Fire name: ${name}`, `Incident number: ${num}`, `Feature type: ${isLine() ? ctypeName() : 'Wildfire Perimeter'}`, isLine() ? `Approx. length: ${lenText()}` : `Approx. acres: ${acres().toFixed(1)}`, ...bits].join('\n') };
 }
 const handles = L.layerGroup().addTo(map);
 const dot = L.divIcon({ className: '', iconSize: [24, 24],
@@ -396,7 +398,7 @@ $('pdfoff').onclick = () => {
 };
 let marks = load('marks', []), feats = load('feats', []), cur = null, drawing = false, walkT = 0;
 const markLayer = L.layerGroup().addTo(map), featLayer = L.layerGroup().addTo(map), curLayer = L.layerGroup().addTo(map);
-const colorOf = t => (LINES.find(l => l[0] === t) || LINES[0])[1];
+const colorOf = t => t === PLAIN ? POLYS[0][1] : (LINES.find(l => l[0] === t) || LINES[0])[1];
 
 // how each ICS line type is drawn: base line plus a repeating mark (approximate versions of the NIFS patterns)
 const PAT = {};
@@ -415,6 +417,7 @@ for (const n of ['Access Route', 'Aerial Hazard (Line)', 'Aviation Route', 'Brea
 
 function lineStyle(type) {
   const p = PAT[type] || {}, o = { color: p.base || colorOf(type), weight: 4, opacity: 1 };
+  if (type === PLAIN) o.weight = 3;
   if (p.k === 'dash') o.dashArray = '10 8';
   if (p.k === 'letter') { o.weight = 2; if (type.startsWith('Planned')) o.dashArray = '2 8'; }
   if (['hash', 'burn', 'tick', 'ladder'].includes(p.k)) o.weight = 3;
@@ -631,9 +634,13 @@ function showPage(n) {
 }
 $('tab1').onclick = () => showPage(1);
 $('tab2').onclick = () => showPage(2);
-for (const [n] of LINES) $('ctype').add(new Option(n, n));
+for (const n of [PLAIN, ...LINES.map(l => l[0])]) $('ctype').add(new Option(n, n));
 $('cmode').value = cmode; $('ctype').value = ctype; $('ctype').hidden = !isLine();
-$('cmode').onchange = () => { cmode = $('cmode').value; store('cmode', cmode); $('ctype').hidden = !isLine(); draw(); };
+$('cmode').onchange = () => {
+  cmode = $('cmode').value; store('cmode', cmode);
+  if (isLine()) { ctype = PLAIN; store('ctype', ctype); $('ctype').value = PLAIN; }   // plain red line is the default whenever Line is chosen
+  $('ctype').hidden = !isLine(); draw();
+};
 $('ctype').onchange = () => { ctype = $('ctype').value; store('ctype', ctype); draw(); };
 map.on('zoomend', draw);
 renderFeats(); drawMarks();
@@ -650,7 +657,7 @@ function kmlFile() {
   const pm = (name, desc, type, style, geom, x) => `<Placemark>\n<name>${esc(name)}</name>\n<description>${esc(desc)}</description>\n${data(type, x)}\n<Style>${style}</Style>\n${geom}\n</Placemark>`;
   const polyStyleKml = (p, a) => `<LineStyle><color>${kc(p[1])}</color><width>3</width></LineStyle><PolyStyle><color>${kc(p[2], a)}</color></PolyStyle>`;
   const parts = [];
-  if (hasShape && isLine()) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, ctype, `<LineStyle><color>${kc(colorOf(ctype))}</color><width>3</width></LineStyle>`,
+  if (hasShape && isLine()) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, ctypeName(), `<LineStyle><color>${kc(colorOf(ctype))}</color><width>3</width></LineStyle>`,
     `<LineString><tessellate>1</tessellate><coordinates>${cs(pts)}</coordinates></LineString>`));
   else if (hasShape) parts.push(pm(title, `${info().body}\nExported ${new Date().toISOString()}`, 'Wildfire Perimeter', polyStyleKml(POLYS[0], '66'), poly(pts)));
   for (const f of feats) {
