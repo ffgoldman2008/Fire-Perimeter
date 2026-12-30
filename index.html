@@ -18,6 +18,7 @@ body{display:flex;flex-direction:column}
 input,button,select{font:inherit;padding:12px;box-sizing:border-box}
 input[type=checkbox]{padding:0;width:20px;height:20px;margin-right:8px;vertical-align:middle}
 #start{font-weight:700}
+.locbtn{width:44px;height:44px;font-size:24px;line-height:40px;border-radius:8px;border:2px solid rgba(0,0,0,.35);background:#fff;color:#000;padding:0;cursor:pointer}
 #handle{grid-column:1/-1;touch-action:none;padding:6px;border:0;background:none;color:inherit}
 #tabs{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #tabs .on{font-weight:700;text-decoration:underline}
@@ -634,6 +635,21 @@ function showPage(n) {
 }
 $('tab1').onclick = () => showPage(1);
 $('tab2').onclick = () => showPage(2);
+// round button on the map that zooms to your position
+const LocControl = L.Control.extend({
+  options: { position: 'topright' },
+  onAdd() {
+    const b = L.DomUtil.create('button', 'locbtn');
+    b.textContent = '◎'; b.title = 'Zoom to my location'; b.setAttribute('aria-label', 'Zoom to my location');
+    L.DomEvent.disableClickPropagation(b);
+    b.onclick = () => {
+      if (!fix) return void ($('msg').textContent = 'No GPS fix yet. Check that location is allowed and wait a moment.');
+      map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 18));
+    };
+    return b;
+  }
+});
+new LocControl().addTo(map);
 for (const n of [PLAIN, ...LINES.map(l => l[0])]) $('ctype').add(new Option(n, n));
 $('cmode').value = cmode; $('ctype').value = ctype; $('ctype').hidden = !isLine();
 $('cmode').onchange = () => {
